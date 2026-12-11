@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         EchoMind Tenant Groups
 // @namespace    echomind-tenant-groups
-// @version      2.7.4
+// @version      2.7.5
 // @description  Фильтрация, сортировка и экспорт тенантов EchoMind + интеграция Chatwoot → EchoMind Test prompts.
 // @match        https://echomind.space/*
 // @match        https://*.echomind.space/*
@@ -137,10 +137,16 @@
 
     // Crorewin
     'crorewin': 'Crorewin',
+    'crorewin_india': 'Crorewin',
+    'crorewin india': 'Crorewin',
     'crorewin_email': 'Crorewin Email',
     'crorewin email': 'Crorewin Email',
+    'crorewin_india_email': 'Crorewin Email',
+    'crorewin india email': 'Crorewin Email',
     'crorewin_telegram': 'Crorewin Telegram',
     'crorewin telegram': 'Crorewin Telegram',
+    'crorewin_india_telegram': 'Crorewin',
+    'crorewin india telegram': 'Crorewin',
 
     // Starkbet
     'starkbet': 'Starkbet',
@@ -187,6 +193,10 @@
     // Crorebet / Crore VIP telegram -> 'Crorebet VIP'
     if (/\b(crorebet|crore)\b/i.test(spaceNorm) && /\bvip\b/i.test(spaceNorm) && /\b(telegram|tg)\b/i.test(spaceNorm) && !/\bemail\b/i.test(spaceNorm)) {
       return 'Crorebet VIP';
+    }
+    // Crorewin India (и любые варианты с India) -> 'Crorewin' / 'Crorewin Email'
+    if (/\bcrorewin\b/i.test(spaceNorm) && /\bindia\b/i.test(spaceNorm)) {
+      return /\bemail\b/i.test(spaceNorm) ? 'Crorewin Email' : 'Crorewin';
     }
 
     // По умолчанию заменяем подчеркивания на пробелы
