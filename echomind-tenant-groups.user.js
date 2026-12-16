@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         EchoMind Tenant Groups
 // @namespace    echomind-tenant-groups
-// @version      2.7.5
+// @version      2.7.7
 // @description  Фильтрация, сортировка и экспорт тенантов EchoMind + интеграция Chatwoot → EchoMind Test prompts.
 // @match        https://echomind.space/*
 // @match        https://*.echomind.space/*
@@ -42,6 +42,9 @@
   const SEEN_KEY = 'emtf_seen_tenants_v1';
   const HANDOFF_KEY = 'emtf_handoff_v1';
   const TENANT_MAP_KEY = 'emtf_tenant_map_v1';
+  const TEST_HISTORY_KEY = 'emtf_test_history_v1';
+  const TEST_HISTORY_OPTS_KEY = 'emtf_test_history_opts_v1';
+  const TEST_HISTORY_LIMIT = 5;
   const HANDOFF_TTL = 5 * 60 * 1000; // 5 минут
   const SCHEMA_VERSION = 3;
   const ALL = '__all__';
@@ -2303,16 +2306,16 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
     const PLAY_RE = /\bplay\b/i;
     const CHEVRON_RE = /chevron-(down|up)|chevrons-(down|up)/i;
     const SECTION_NAMES = { documents: 'Knowledge Base', prompts: 'Промпты', functions: 'Функции', tags: 'Теги' };
-    // Пункты бокового меню агента. Для промптов — сначала подпункт Conversation.
+    // Пункты бокового меню агента.
     const NAV_LABELS = {
       documents: ['Knowledge', 'Knowledge Base'],
-      prompts: ['Conversation', 'Prompts'],
+      prompts: ['Prompts', 'Conversation'],
       functions: ['Functions'],
       tags: ['Tagging Agent', 'Tagging', 'Tags'],
-      test: ['Test prompts', 'Test']
+      test: ['Test text prompts', 'Test prompts', 'Test']
     };
     const DEFAULT_AGENT = 'Answer Agent';
-    const KNOWN_PROMPTS = ['Tags', 'Identify Conversation Idea', 'Filter Knowledge', 'Answers', 'Is Reassign?', 'Judge'];
+    const KNOWN_PROMPTS = ['Tags', 'Identify Conversation Idea', 'Filter Knowledge', 'Answers', 'Is Reassign?', 'Image description (shared by Answer and Judge)', 'Judge'];
     // Что не нужно выгружать из функций (адреса, маппинги, токены).
     const FUNCTION_SKIP_RE = /mapping|маппинг|\burl\b|endpoint|адрес/i;
     const FIELD_SEL = 'input, textarea, select, [contenteditable="true"]';
@@ -2327,7 +2330,7 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
     let tenant = null;
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-    const isOurs = node => Boolean(node?.closest?.('#emtf-export, #emtf-toolbar, #emtf-view, #emtf-editor-host'));
+    const isOurs = node => Boolean(node?.closest?.('#emtf-export, #emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-history-wrap, #emtf-history-menu'));
     const visible = node => Boolean(node && node.getClientRects().length &&
       getComputedStyle(node).visibility !== 'hidden');
     const textOf = node => (node?.innerText ?? node?.textContent ?? '').trim();
@@ -2737,9 +2740,57 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
         cards.some(item => KNOWN_PROMPTS.some(name => name.toLowerCase() === item.name.toLowerCase())));
     }
 
+    function findTestTextarea(root = document) {
+      return [...root.querySelectorAll('textarea')].find(t =>
+        !isOurs(t) && visible(t) && (
+          t.getAttribute('aria-label') === 'Test text' ||
+          /sample\s*message|run\s*test/i.test(t.getAttribute('placeholder') || '')
+        )
+      ) || null;
+    }
+
+    function findRunTestButton(root = document) {
+      return [...root.querySelectorAll('button')].find(b =>
+        !isOurs(b) && visible(b) && /^\s*run\s*test\s*$/i.test(textOf(b))
+      ) || null;
+    }
+
+    function findTestRoot() {
+      const textarea = findTestTextarea();
+      const runBtn = findRunTestButton();
+      const anchor = textarea || runBtn;
+      if (!anchor) return null;
+
+      const dialog = anchor.closest('[role="dialog"], [data-radix-dialog-content], [aria-modal="true"]');
+      if (dialog) return dialog;
+
+      const menu = menuRoot();
+      let node = anchor.parentElement;
+      while (node && node !== document.body && node !== document.documentElement) {
+        if (menu && node.contains(menu)) break;
+        const hasParam = [...node.querySelectorAll('button')].some(b =>
+          !isOurs(b) && visible(b) && /\+?\s*parameter/i.test(textOf(b))
+        ) || Boolean(node.querySelector('input[aria-label="Parameter key"], input[placeholder*="key" i]'));
+        if (hasParam && (!textarea || node.contains(textarea))) return node;
+        node = node.parentElement;
+      }
+      return anchor.closest('form, main') || document.body;
+    }
+
+    function findOpenTestPromptsButton() {
+      const buttons = [...document.querySelectorAll('button, a, [role="button"]')].filter(b =>
+        !isOurs(b) && visible(b) && !b.closest('[role="dialog"]') &&
+        !b.hasAttribute('aria-expanded') && !DANGER_RE.test(textOf(b))
+      );
+      return buttons.find(b => /^\s*test\s+text\s+prompts\s*$/i.test(textOf(b))) ||
+             buttons.find(b => /^\s*test\s+prompts\s*$/i.test(textOf(b))) ||
+             buttons.find(b => /\btest\s+text\s+prompts\b/i.test(textOf(b))) ||
+             buttons.find(b => /\btest\s+prompts\b/i.test(textOf(b))) ||
+             navItem('test');
+    }
+
     function isTestPromptsPage() {
-      return /test-prompts(\/|$)/i.test(location.pathname) ||
-        Boolean(document.querySelector('textarea[aria-label="Test text"], button[aria-label="Save parameter"], button:has(svg.lucide-flask-conical)'));
+      return Boolean(findTestRoot());
     }
 
     function detectSection() {
@@ -3704,134 +3755,61 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
           }
         }
 
-        // 2. Навигация в Test prompts
+        // 2. Навигация в Answer Agent → Prompts → Test text prompts
         if (!isTestPromptsPage()) {
-          showEchoMindToast('Перехожу в Answer Agent → Test prompts…');
+          showEchoMindToast('Перехожу в Answer Agent → Test text prompts…');
           if (!menuRoot()) {
-            const agentsNav = findLeaves(['Agents']).find(l => l.closest('header, nav'));
-            if (agentsNav) {
-              safeClick(agentsNav);
-              await sleep(600);
+            await waitFor(() => menuRoot() || findLeaves([DEFAULT_AGENT], { inTables: true })[0], 4000);
+          }
+          if (!menuRoot()) {
+            if (!findLeaves([DEFAULT_AGENT], { inTables: true })[0]) {
+              const agentsNav = findLeaves(['Agents']).find(l => l.closest('header, nav, a, button'));
+              if (agentsNav) {
+                safeClick(agentsNav);
+                await sleep(600);
+              }
             }
             await openAgent();
           }
 
-          const testItem = navItem('test');
-          if (!testItem) {
-            throw new Error('Пункт «Test prompts» не найден в меню агента');
+          let testBtn = findOpenTestPromptsButton();
+          if (!testBtn && !isTestPromptsPage()) {
+            const promptsItem = navItem('prompts');
+            if (promptsItem) {
+              safeClick(promptsItem);
+              await waitFor(() => findOpenTestPromptsButton() || isTestPromptsPage(), 10000);
+              testBtn = findOpenTestPromptsButton();
+            }
           }
-          safeClick(testItem);
 
-          const reached = await waitFor(() => isTestPromptsPage(), 10000);
-          if (!reached) {
-            throw new Error('Не удалось открыть страницу Test prompts');
+          if (!isTestPromptsPage()) {
+            if (!testBtn) {
+              throw new Error('Кнопка «Test text prompts» не найдена');
+            }
+            safeClick(testBtn);
+
+            const reached = await waitFor(() => isTestPromptsPage(), 10000);
+            if (!reached) {
+              throw new Error('Не удалось открыть панель Test text prompts');
+            }
+            await sleep(450);
           }
-          await sleep(600);
         }
 
-        // 3. Страница Test prompts открыта
+        // 3. Панель Test text prompts открыта
         showEchoMindToast('Заполняю параметры и диалог…');
 
-        const getParamContainer = () =>
-          document.querySelector('.rounded-xl.border.bg-card.p-3') ||
-          document.querySelector('[class*="rounded-xl"][class*="bg-card"]') ||
-          document.querySelector('form.redesign-root') ||
-          document.body;
+        await fillTestDrawerInputs({
+          conversationId: handoff.conversationId,
+          dialog: handoff.dialog
+        });
 
-        const idStr = String(handoff.conversationId).trim();
-
-        const findChip = () => {
-          const container = getParamContainer();
-          const all = [...container.querySelectorAll('div, span')].filter(el => {
-            return !isOurs(el) && !el.closest('textarea, input, label') && /conversation_id/i.test(textOf(el));
-          });
-          return all.find(el => el.querySelector('button, svg.lucide-x')) || all[0] || null;
-        };
-
-        const hasChipWithVal = () => {
-          const container = getParamContainer();
-          const txt = (container?.innerText || container?.textContent || '').trim();
-          if (/conversation_id/i.test(txt) && txt.includes(idStr)) return true;
-          const bodyTxt = (document.body?.innerText || document.body?.textContent || '').trim();
-          return /conversation_id/i.test(bodyTxt) && bodyTxt.includes(idStr);
-        };
-
-        const oldChip = findChip();
-        if (oldChip && !hasChipWithVal()) {
-          const remove = oldChip.querySelector('button') ||
-            oldChip.parentElement?.querySelector('button') ||
-            [...getParamContainer().querySelectorAll('button')].find(b =>
-              b.querySelector('svg.lucide-x') || /remove|close|×|x/i.test(b.getAttribute('aria-label') || b.textContent || '')
-            );
-          if (remove) {
-            remove.click();
-            await waitFor(() => !findChip(), 3000);
-          }
-        }
-
-        if (!hasChipWithVal()) {
-          // Проверяем поля ввода key/value
-          let keyInput = document.querySelector('input[aria-label="Parameter key"], input[placeholder*="key" i]');
-          let valInput = document.querySelector('input[aria-label="Parameter value"], input[placeholder*="value" i]');
-
-          if (!keyInput || !valInput) {
-            const addBtn = [...document.querySelectorAll('button')].find(b =>
-              !isOurs(b) && !DANGER_RE.test(b.textContent || '') && /\+?\s*parameter/i.test(b.textContent || '')
-            );
-            if (!addBtn) {
-              throw new Error('Кнопка «+ Parameter» не найдена');
-            }
-            addBtn.scrollIntoView({ block: 'center' });
-            addBtn.click();
-            await sleep(350);
-
-            const inputsAppeared = await waitFor(() => {
-              keyInput = document.querySelector('input[aria-label="Parameter key"], input[placeholder*="key" i]');
-              valInput = document.querySelector('input[aria-label="Parameter value"], input[placeholder*="value" i]');
-              return Boolean(keyInput && valInput);
-            }, 5000);
-
-            if (!inputsAppeared || !keyInput || !valInput) {
-              throw new Error('Поля для ввода параметра (key/value) не появились');
-            }
-          }
-
-          // Вводим conversation_id и ID
-          setNativeValue(keyInput, 'conversation_id');
-          setNativeValue(valInput, idStr);
-          await sleep(150);
-
-          // Нажимаем синюю галочку сохранения (Save parameter)
-          const saveBtn = document.querySelector('button[aria-label="Save parameter"]') ||
-            [...document.querySelectorAll('button')].find(b => b.querySelector('svg.lucide-check') && !b.getAttribute('aria-label')?.includes('Cancel'));
-          if (!saveBtn) {
-            throw new Error('Кнопка сохранения параметра (галочка) не найдена');
-          }
-          saveBtn.click();
-
-          const confirmed = await waitFor(hasChipWithVal, 6000);
-          if (!confirmed) {
-            throw new Error('Параметр conversation_id не появился после подтверждения');
-          }
-        }
-
-        // Вставляем диалог в textarea
-        const textarea = document.querySelector('textarea[aria-label="Test text"], textarea[placeholder*="Run test" i], textarea.resize-y, textarea');
-        if (!textarea) {
-          throw new Error('Поле ввода диалога (Test text) не найдено');
-        }
-
-        setNativeValue(textarea, handoff.dialog);
-        await sleep(150);
-
-        if (textarea.value !== handoff.dialog) {
-          textarea.value = handoff.dialog;
-          textarea.dispatchEvent(new Event('input', { bubbles: true }));
-          textarea.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-
-        textarea.focus();
-        textarea.scrollIntoView({ block: 'center' });
+        saveTestHistoryItem({
+          id: handoff.conversationId,
+          tenantName: curTenant?.name || handoff.tenantName || '',
+          dialog: handoff.dialog
+        });
+        ensureHistoryButton();
 
         // Успех! Очищаем payload
         gmWrite(HANDOFF_KEY, null);
@@ -3845,12 +3823,768 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
       }
     }
 
+    function getParamContainer(root) {
+      const scope = root || document;
+      const addBtn = [...scope.querySelectorAll('button')].find(b =>
+        !isOurs(b) && visible(b) && /\+?\s*parameter/i.test(b.textContent || '')
+      );
+      if (addBtn) {
+        const box = addBtn.closest('.rounded-xl, .rounded-lg, [class*="bg-card"]');
+        if (box && !findTestTextarea(box)) return box;
+        if (addBtn.parentElement && !findTestTextarea(addBtn.parentElement)) return addBtn.parentElement;
+      }
+      const candidates = [...scope.querySelectorAll('.rounded-xl.border.bg-card, [class*="rounded-xl"][class*="bg-card"], [class*="rounded-xl"][class*="border"]')];
+      const bar = candidates.find(el => !isOurs(el) && visible(el) && !findTestTextarea(el) && /filter|parameter/i.test(textOf(el)));
+      return bar || scope;
+    }
+
+    function findConvIdChip(container) {
+      if (!container) return null;
+      const all = [...container.querySelectorAll('div, span')].filter(el => {
+        if (isOurs(el) || el.closest('textarea, input, label')) return false;
+        const t = textOf(el);
+        return /^conversation_id\s*:/i.test(t) && t.length < 100;
+      });
+      const withBtn = all.filter(el => el.querySelector('button, svg.lucide-x'));
+      if (withBtn.length) return withBtn[withBtn.length - 1];
+      return all.length ? all[all.length - 1] : null;
+    }
+
+    function extractConversationIdFromRoot(root) {
+      const container = getParamContainer(root);
+      const chip = findConvIdChip(container);
+      if (!chip) return '';
+      const raw = textOf(chip);
+      return raw.match(/^conversation_id\s*:\s*([^\s×✕]+)/i)?.[1]?.trim() || '';
+    }
+
+    async function fillTestDrawerInputs({ conversationId = '', dialog = '' } = {}) {
+      const getTestRoot = () => findTestRoot() || document;
+      const idStr = String(conversationId ?? '').trim();
+
+      const hasChipWithVal = () => {
+        const root = getTestRoot();
+        const container = getParamContainer(root);
+        const chip = findConvIdChip(container);
+        if (!idStr) return !chip;
+        if (chip && textOf(chip).includes(idStr)) return true;
+        if (container && container !== root && container !== document.body) {
+          const txt = textOf(container);
+          if (/conversation_id/i.test(txt) && txt.includes(idStr)) return true;
+        }
+        return false;
+      };
+
+      const oldContainer = getParamContainer(getTestRoot());
+      const oldChip = findConvIdChip(oldContainer);
+      if (oldChip && (!idStr || !hasChipWithVal())) {
+        const chipParent = oldChip.parentElement && oldChip.parentElement !== oldContainer ? oldChip.parentElement : null;
+        const remove = oldChip.querySelector('button') ||
+          chipParent?.querySelector('button:has(svg.lucide-x), button');
+        if (remove) {
+          remove.click();
+          await waitFor(() => !findConvIdChip(getParamContainer(getTestRoot())), 3000);
+        }
+      }
+
+      if (idStr && !hasChipWithVal()) {
+        const findKeyInput = () => {
+          const root = getTestRoot();
+          return [...root.querySelectorAll('input[aria-label="Parameter key"], input[placeholder*="key" i]')].find(visible) ||
+            [...document.querySelectorAll('input[aria-label="Parameter key"], input[placeholder*="key" i]')].find(el => !isOurs(el) && visible(el)) || null;
+        };
+        const findValInput = () => {
+          const root = getTestRoot();
+          return [...root.querySelectorAll('input[aria-label="Parameter value"], input[placeholder*="value" i]')].find(visible) ||
+            [...document.querySelectorAll('input[aria-label="Parameter value"], input[placeholder*="value" i]')].find(el => !isOurs(el) && visible(el)) || null;
+        };
+
+        let keyInput = findKeyInput();
+        let valInput = findValInput();
+
+        if (!keyInput || !valInput) {
+          const root = getTestRoot();
+          const addBtn = [...root.querySelectorAll('button')].find(b =>
+            !isOurs(b) && visible(b) && !DANGER_RE.test(b.textContent || '') && /\+?\s*parameter/i.test(b.textContent || '')
+          );
+          if (!addBtn) {
+            throw new Error('Кнопка «+ Parameter» не найдена');
+          }
+          addBtn.scrollIntoView({ block: 'center' });
+          addBtn.click();
+          await sleep(350);
+
+          const inputsAppeared = await waitFor(() => {
+            keyInput = findKeyInput();
+            valInput = findValInput();
+            return Boolean(keyInput && valInput);
+          }, 5000);
+
+          if (!inputsAppeared || !keyInput || !valInput) {
+            throw new Error('Поля для ввода параметра (key/value) не появились');
+          }
+        }
+
+        setNativeValue(keyInput, 'conversation_id');
+        setNativeValue(valInput, idStr);
+        await sleep(150);
+
+        const isSaveBtn = b => !isOurs(b) && visible(b) && (
+          b.getAttribute('aria-label') === 'Save parameter' ||
+          (b.querySelector('svg.lucide-check, svg[class*="check"]') && !/cancel|close|отмен|закр/i.test(b.getAttribute('aria-label') || ''))
+        );
+        const root = getTestRoot();
+        const saveBtn = [...root.querySelectorAll('button')].find(isSaveBtn) ||
+          [...document.querySelectorAll('button')].find(isSaveBtn);
+        if (!saveBtn) {
+          throw new Error('Кнопка сохранения параметра (галочка) не найдена');
+        }
+        saveBtn.click();
+
+        const confirmed = await waitFor(hasChipWithVal, 6000);
+        if (!confirmed) {
+          throw new Error('Параметр conversation_id не появился после подтверждения');
+        }
+      }
+
+      const root = getTestRoot();
+      const textarea = findTestTextarea(root) ||
+        [...root.querySelectorAll('textarea.resize-y, textarea')].find(t => !isOurs(t) && visible(t));
+      if (!textarea) {
+        throw new Error('Поле ввода диалога (Test text) не найдено');
+      }
+
+      setNativeValue(textarea, dialog);
+      await sleep(150);
+
+      if (textarea.value !== dialog) {
+        textarea.value = dialog;
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        textarea.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+
+      textarea.focus();
+      textarea.scrollIntoView({ block: 'center' });
+    }
+
+    /* ---------- История последних тестов (до 5 чатов) ---------- */
+
+    function loadTestHistoryOpts() {
+      const raw = gmRead(TEST_HISTORY_OPTS_KEY);
+      return {
+        saveEachDialogChange: Boolean(raw && raw.saveEachDialogChange)
+      };
+    }
+
+    function saveTestHistoryOpts(opts) {
+      gmWrite(TEST_HISTORY_OPTS_KEY, {
+        saveEachDialogChange: Boolean(opts?.saveEachDialogChange)
+      });
+    }
+
+    function loadTestHistory() {
+      const raw = gmRead(TEST_HISTORY_KEY);
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter(item => item && typeof item.dialog === 'string' && item.dialog.trim())
+        .slice(0, TEST_HISTORY_LIMIT);
+    }
+
+    function saveTestHistoryItem({ id = '', tenantName = '', dialog = '' } = {}) {
+      const cleanDialog = String(dialog || '').trim();
+      if (!cleanDialog) return;
+      const cleanId = String(id || '').trim();
+      const opts = loadTestHistoryOpts();
+      const list = loadTestHistory();
+      const filtered = list.filter(item => {
+        if (opts.saveEachDialogChange) {
+          return !(item.id === cleanId && item.dialog === cleanDialog);
+        }
+        if (cleanId && item.id) return item.id !== cleanId;
+        return item.dialog !== cleanDialog;
+      });
+      filtered.unshift({
+        id: cleanId,
+        tenantName: cleanName(tenantName || ''),
+        dialog: cleanDialog,
+        at: Date.now()
+      });
+      gmWrite(TEST_HISTORY_KEY, filtered.slice(0, TEST_HISTORY_LIMIT));
+    }
+
+    function buildDialogPreview(dialog) {
+      const rawLines = String(dialog || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const totalLines = rawLines.length;
+      const formatted = rawLines.map(line =>
+        line
+          .replace(/https?:\/\/\S+\.(?:png|jpe?g|webp|gif|bmp|heic)(?:\?\S*)?/gi, '[скриншот]')
+          .replace(/https?:\/\/\S*\/active_storage\/\S+/gi, '[вложение]')
+          .replace(/https?:\/\/\S{50,}/gi, '[ссылка]')
+          .replace(/\s+/g, ' ')
+          .trim()
+      );
+      const textLines = formatted.filter(l => !/^(?:User|Assistant):\s*\[(?:скриншот|вложение|ссылка)\]$/i.test(l));
+      const source = textLines.length >= 2 ? textLines : formatted;
+      const picked = source.length <= 3 ? source : [source[0], source[1], source[source.length - 1]];
+      return {
+        totalLines,
+        phrases: picked.map(p => (p.length > 92 ? p.slice(0, 91) + '…' : p))
+      };
+    }
+
+    function createHistorySvg() {
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('width', '15');
+      svg.setAttribute('height', '15');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      const p1 = document.createElementNS(svgNS, 'path');
+      p1.setAttribute('d', 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8');
+      const p2 = document.createElementNS(svgNS, 'path');
+      p2.setAttribute('d', 'M3 3v5h5');
+      const p3 = document.createElementNS(svgNS, 'path');
+      p3.setAttribute('d', 'M12 7v5l4 2');
+      svg.append(p1, p2, p3);
+      return svg;
+    }
+
+    function createGearSvg() {
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('width', '13');
+      svg.setAttribute('height', '13');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      const p = document.createElementNS(svgNS, 'path');
+      p.setAttribute('d', 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z');
+      const c = document.createElementNS(svgNS, 'circle');
+      c.setAttribute('cx', '12');
+      c.setAttribute('cy', '12');
+      c.setAttribute('r', '3');
+      svg.append(p, c);
+      return svg;
+    }
+
+    function ensureHistoryStyles() {
+      if (document.getElementById('emtf-history-style')) return;
+      const st = document.createElement('style');
+      st.id = 'emtf-history-style';
+      st.textContent = `
+#emtf-history-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+#emtf-history-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: #1d4ed8;
+  color: #ffffff;
+  font: 500 14px/1 Inter, system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+  transition: filter 0.15s ease, opacity 0.15s ease;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+#emtf-history-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+#emtf-history-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+#emtf-history-btn .emtf-h-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+#emtf-history-menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  z-index: 2147483647;
+  width: 430px;
+  max-width: min(430px, calc(100vw - 32px));
+  max-height: 410px;
+  overflow-y: auto;
+  background: #1c2033;
+  border: 1px solid #3f4769;
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.58);
+  padding: 8px;
+  display: none;
+  color: #e9edff;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+}
+#emtf-history-menu.open {
+  display: block;
+}
+.emtf-h-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 8px;
+  border-bottom: 1px solid #2e3450;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #a9b4d8;
+}
+.emtf-h-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.emtf-h-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9ba7cf;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.emtf-h-gear:hover,
+.emtf-h-gear.active {
+  background: #2b314d;
+  color: #ffffff;
+  border-color: #4b5582;
+}
+.emtf-h-settings {
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  border: 1px solid #373f61;
+  background: #232840;
+  font-size: 12px;
+  color: #dce2fc;
+}
+.emtf-h-setting-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  line-height: 1.35;
+}
+.emtf-h-setting-row input {
+  margin-top: 2px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.emtf-h-setting-hint {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #939fc6;
+  line-height: 1.3;
+}
+.emtf-h-clear {
+  background: none;
+  border: none;
+  color: #f9b4c0;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.emtf-h-clear:hover {
+  background: rgba(237, 62, 81, 0.18);
+}
+.emtf-h-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: #9aa6cc;
+  line-height: 1.45;
+}
+.emtf-h-item {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  border: 1px solid #2d334d;
+  background: #242940;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.emtf-h-item:last-child {
+  margin-bottom: 0;
+}
+.emtf-h-item:hover {
+  background: #2c3350;
+  border-color: #3b82f6;
+}
+.emtf-h-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #9ba7cf;
+}
+.emtf-h-id {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
+  font-weight: 600;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.emtf-h-phrases {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #d3daf5;
+}
+.emtf-h-phrase {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+`;
+      (document.head || document.documentElement).append(st);
+    }
+
+    let historyBusy = false;
+    let historySettingsOpen = false;
+
+    function closeHistoryMenu() {
+      const menu = document.getElementById('emtf-history-menu');
+      if (menu) menu.classList.remove('open');
+      historySettingsOpen = false;
+    }
+
+    function updateHistoryButtonCount() {
+      const badge = document.querySelector('#emtf-history-btn .emtf-h-count');
+      if (!badge) return;
+      const count = loadTestHistory().length;
+      badge.textContent = String(count);
+      badge.style.display = count ? 'inline-flex' : 'none';
+    }
+
+    function renderHistoryMenu() {
+      const menu = document.getElementById('emtf-history-menu');
+      if (!menu) return;
+      const list = loadTestHistory();
+      const opts = loadTestHistoryOpts();
+      menu.replaceChildren();
+
+      const head = document.createElement('div');
+      head.className = 'emtf-h-head';
+
+      const headLeft = document.createElement('div');
+      headLeft.className = 'emtf-h-head-left';
+
+      const title = document.createElement('span');
+      title.textContent = `Последние тесты (${list.length}/${TEST_HISTORY_LIMIT})`;
+
+      const gearBtn = document.createElement('button');
+      gearBtn.type = 'button';
+      gearBtn.className = 'emtf-h-gear' + (historySettingsOpen ? ' active' : '');
+      gearBtn.title = 'Настройки истории';
+      gearBtn.append(createGearSvg());
+      gearBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        historySettingsOpen = !historySettingsOpen;
+        renderHistoryMenu();
+      });
+
+      headLeft.append(title, gearBtn);
+      head.append(headLeft);
+
+      if (list.length) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'emtf-h-clear';
+        clearBtn.textContent = 'Очистить';
+        clearBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          gmWrite(TEST_HISTORY_KEY, []);
+          updateHistoryButtonCount();
+          renderHistoryMenu();
+        });
+        head.append(clearBtn);
+      }
+      menu.append(head);
+
+      if (historySettingsOpen) {
+        const settingsBox = document.createElement('div');
+        settingsBox.className = 'emtf-h-settings';
+
+        const row = document.createElement('label');
+        row.className = 'emtf-h-setting-row';
+
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = opts.saveEachDialogChange;
+        chk.addEventListener('change', (e) => {
+          e.stopPropagation();
+          saveTestHistoryOpts({ saveEachDialogChange: chk.checked });
+        });
+
+        const txtWrap = document.createElement('div');
+        const mainLbl = document.createElement('div');
+        mainLbl.textContent = 'Сохранять каждую правку диалога для одного ID';
+        const hintLbl = document.createElement('div');
+        hintLbl.className = 'emtf-h-setting-hint';
+        hintLbl.textContent = 'Если включено — при каждом Run test с изменённым диалогом создаётся отдельная запись, даже если conversation_id тот же.';
+        txtWrap.append(mainLbl, hintLbl);
+
+        row.append(chk, txtWrap);
+        settingsBox.append(row);
+        menu.append(settingsBox);
+      }
+
+      if (!list.length) {
+        const empty = document.createElement('div');
+        empty.className = 'emtf-h-empty';
+        empty.textContent = 'История пока пуста. Нажмите Run test или отправьте диалог из Chatwoot — здесь сохранятся последние 5 чатов.';
+        menu.append(empty);
+        return;
+      }
+
+      for (const item of list) {
+        const preview = buildDialogPreview(item.dialog);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'emtf-h-item';
+
+        const meta = document.createElement('div');
+        meta.className = 'emtf-h-meta';
+
+        const idBadge = document.createElement('span');
+        idBadge.className = 'emtf-h-id';
+        idBadge.textContent = item.id ? `#${item.id}` : 'без ID';
+
+        const info = document.createElement('span');
+        info.textContent = [item.tenantName, `${preview.totalLines} сообщ.`]
+          .filter(Boolean).join(' · ');
+
+        meta.append(idBadge, info);
+
+        const phrasesBox = document.createElement('div');
+        phrasesBox.className = 'emtf-h-phrases';
+        for (const phrase of preview.phrases) {
+          const lineEl = document.createElement('div');
+          lineEl.className = 'emtf-h-phrase';
+          lineEl.textContent = phrase;
+          phrasesBox.append(lineEl);
+        }
+
+        btn.append(meta, phrasesBox);
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          if (historyBusy) return;
+          closeHistoryMenu();
+          const histBtn = document.getElementById('emtf-history-btn');
+          historyBusy = true;
+          if (histBtn) histBtn.disabled = true;
+          try {
+            showEchoMindToast(`Подставляю тест ${item.id ? '#' + item.id : 'из истории'}…`);
+            await fillTestDrawerInputs({
+              conversationId: item.id,
+              dialog: item.dialog
+            });
+            showEchoMindToast(`Загружен тест ${item.id ? '#' + item.id : 'из истории'}. Проверьте и нажмите Run test`);
+          } catch (err) {
+            showEchoMindToast(`Ошибка подстановки из истории: ${err.message || err}`, true);
+          } finally {
+            historyBusy = false;
+            if (histBtn) histBtn.disabled = false;
+          }
+        });
+        menu.append(btn);
+      }
+    }
+
+    function positionHistoryMenu(btn, menu) {
+      const rect = btn.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const spaceAbove = rect.top;
+      if (spaceBelow < 280 && spaceAbove > spaceBelow) {
+        menu.style.top = 'auto';
+        menu.style.bottom = 'calc(100% + 8px)';
+      } else {
+        menu.style.bottom = 'auto';
+        menu.style.top = 'calc(100% + 8px)';
+      }
+      if (rect.left + 430 > window.innerWidth - 16) {
+        menu.style.left = 'auto';
+        menu.style.right = '0';
+      } else {
+        menu.style.right = 'auto';
+        menu.style.left = '0';
+      }
+    }
+
+    function syncHistoryButtonStyle(runBtn, wrap, btn) {
+      const cs = getComputedStyle(runBtn);
+      const rect = runBtn.getBoundingClientRect();
+      if (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)') {
+        btn.style.backgroundColor = cs.backgroundColor;
+      }
+      if (cs.color) btn.style.color = cs.color;
+      if (cs.borderRadius) btn.style.borderRadius = cs.borderRadius;
+      if (cs.fontFamily) btn.style.fontFamily = cs.fontFamily;
+      if (cs.fontSize) btn.style.fontSize = cs.fontSize;
+      if (cs.fontWeight) btn.style.fontWeight = cs.fontWeight;
+      if (rect.height >= 24) btn.style.height = `${Math.round(rect.height)}px`;
+      wrap.style.verticalAlign = cs.verticalAlign || 'middle';
+      requestAnimationFrame(() => {
+        if (!runBtn.isConnected || !btn.isConnected) return;
+        wrap.style.top = '0px';
+        const diff = runBtn.getBoundingClientRect().top - btn.getBoundingClientRect().top;
+        if (Math.abs(diff) >= 0.5 && Math.abs(diff) <= 20) {
+          wrap.style.top = `${Math.round(diff)}px`;
+        }
+      });
+    }
+
+    function ensureHistoryButton() {
+      const runBtn = findRunTestButton();
+      if (!runBtn) return;
+
+      ensureHistoryStyles();
+      const existing = runBtn.nextElementSibling;
+      if (existing && existing.id === 'emtf-history-wrap') {
+        const existingBtn = existing.querySelector('#emtf-history-btn');
+        if (existingBtn) syncHistoryButtonStyle(runBtn, existing, existingBtn);
+        updateHistoryButtonCount();
+        return;
+      }
+
+      document.querySelectorAll('#emtf-history-wrap').forEach(el => el.remove());
+
+      const wrap = document.createElement('span');
+      wrap.id = 'emtf-history-wrap';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'emtf-history-btn';
+      btn.title = 'История последних 5 протестированных диалогов';
+
+      const label = document.createElement('span');
+      label.textContent = 'History';
+      const badge = document.createElement('span');
+      badge.className = 'emtf-h-count';
+      btn.append(createHistorySvg(), label, badge);
+
+      const menu = document.createElement('div');
+      menu.id = 'emtf-history-menu';
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (historyBusy) return;
+        const willOpen = !menu.classList.contains('open');
+        if (willOpen) {
+          renderHistoryMenu();
+          positionHistoryMenu(btn, menu);
+          menu.classList.add('open');
+        } else {
+          closeHistoryMenu();
+        }
+      });
+
+      wrap.append(btn, menu);
+      runBtn.insertAdjacentElement('afterend', wrap);
+      syncHistoryButtonStyle(runBtn, wrap, btn);
+      updateHistoryButtonCount();
+    }
+
+    if (!window.__EMTF_HISTORY_EVENTS__) {
+      window.__EMTF_HISTORY_EVENTS__ = true;
+      document.addEventListener('click', (event) => {
+        const menu = document.getElementById('emtf-history-menu');
+        if (menu?.classList.contains('open') && !event.target?.closest?.('#emtf-history-wrap')) {
+          closeHistoryMenu();
+        }
+        const clickedBtn = event.target?.closest?.('button');
+        if (!clickedBtn || isOurs(clickedBtn)) return;
+        if (!/^\s*run\s*test\s*$/i.test(textOf(clickedBtn))) return;
+        const root = findTestRoot();
+        if (!root || !root.contains(clickedBtn)) return;
+        const textarea = findTestTextarea(root) ||
+          [...root.querySelectorAll('textarea.resize-y, textarea')].find(t => !isOurs(t) && visible(t));
+        const dialog = textarea?.value?.trim() || '';
+        if (!dialog) return;
+        const chipId = extractConversationIdFromRoot(root);
+        const curTenant = detectTenant();
+        saveTestHistoryItem({
+          id: chipId,
+          tenantName: curTenant?.name || '',
+          dialog
+        });
+        setTimeout(() => {
+          updateHistoryButtonCount();
+          if (document.getElementById('emtf-history-menu')?.classList.contains('open')) {
+            renderHistoryMenu();
+          }
+        }, 50);
+      }, true);
+
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          const menu = document.getElementById('emtf-history-menu');
+          if (menu?.classList.contains('open')) {
+            event.stopPropagation();
+            closeHistoryMenu();
+          }
+        }
+      }, true);
+    }
+
     // Виджет показывается на страницах продукта (Agents / Answer Agent и его разделы).
     let checkTimer = 0;
     function check() {
+      ensureHistoryButton();
       clearTimeout(checkTimer);
       checkTimer = setTimeout(() => {
         rememberCardTenants();
+        ensureHistoryButton();
         const found = detectTenant();
         if (found) rememberTenant(found);
 
@@ -3886,7 +4620,7 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
       }, 400);
     }
 
-    return { check, openWidget };
+    return { check, openWidget, ensureHistory: ensureHistoryButton, updateHistoryCount: updateHistoryButtonCount };
   })();
 
   /* ======================= Запуск ======================= */
@@ -3905,15 +4639,18 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
         exporter.check();
       }
     });
+    GM_addValueChangeListener(TEST_HISTORY_KEY, (_k, _o, _newVal, remote) => {
+      if (remote) exporter.updateHistoryCount?.();
+    });
   }
 
   refresh();
   exporter.check();
   const observer = new MutationObserver(records => {
-    if (records.some(record => !record.target.closest?.('#emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-export, #emtf-toast') &&
+    if (records.some(record => !record.target.closest?.('#emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-export, #emtf-toast, #emtf-history-wrap, #emtf-history-menu') &&
           (record.removedNodes.length > 0 ||
            [...record.addedNodes].some(node => node !== toolbar && node !== viewBox &&
-             !['emtf-editor-host', 'emtf-export', 'emtf-toast'].includes(node.id))))) {
+             !['emtf-editor-host', 'emtf-export', 'emtf-toast', 'emtf-history-wrap', 'emtf-history-menu', 'emtf-history-style'].includes(node.id))))) {
       scheduleRefresh();
       exporter.check();
     }
