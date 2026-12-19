@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         EchoMind Tenant Groups
 // @namespace    echomind-tenant-groups
-// @version      2.7.7
-// @description  Фильтрация, сортировка и экспорт тенантов EchoMind + интеграция Chatwoot → EchoMind Test prompts.
+// @version      2.8.0
+// @description  Фильтрация, сортировка и экспорт тенантов EchoMind + интеграция Chatwoot и Intercom → EchoMind Test prompts.
 // @match        https://echomind.space/*
 // @match        https://*.echomind.space/*
 // @match        https://app.chatwoot.com/*
+// @match        https://app.intercom.com/*
 // @updateURL    https://github.com/parthkirill/echo/raw/main/echomind-tenant-groups.user.js
 // @downloadURL  https://github.com/parthkirill/echo/raw/main/echomind-tenant-groups.user.js
 // @grant        GM_getValue
@@ -27,6 +28,7 @@
  * Новое: сортировка карточек, закрепление тенантов, быстрый поиск, импорт/экспорт.
  * 2.6.0: экспорт переделан под новый интерфейс (Products → Agents → Answer Agent).
  * 2.7.0: модуль Chatwoot → EchoMind Test prompts (автосбор диалога до сообщения и заполнение Test prompts).
+ * 2.8.0: поддержка Intercom (app.intercom.com) → EchoMind (Starkbet / Starkbet Email) + история тестов.
  */
 (() => {
   'use strict';
@@ -34,6 +36,7 @@
   window.__EMTF_CONTENT_LOADED__ = true;
 
   const isChatwootHost = location.hostname === 'app.chatwoot.com' || location.hostname.includes('chatwoot');
+  const isIntercomHost = location.hostname === 'app.intercom.com' || location.hostname.endsWith('.intercom.com');
   const isEchoMindHost = location.hostname === 'echomind.space' || location.hostname.endsWith('.echomind.space');
 
   /* ======================= Общие константы и хелперы ======================= */
@@ -224,29 +227,14 @@
   }
 
   /* ========================================================================= */
-  /* ========================= МОДУЛЬ 1: CHATWOOT ============================ */
+  /* =================== ОБЩИЕ ХЕЛПЕРЫ ДЛЯ CHATWOOT / INTERCOM =============== */
   /* ========================================================================= */
 
-  if (isChatwootHost) {
-    runChatwootModule();
-    return;
-  }
-
-  function runChatwootModule() {
-    const CW_SELECTORS = {
-      panel: 'ul.conversation-panel, .conversation-panel',
-      bubble: '[data-message-id]',
-      bubbleContent: '.prose.prose-bubble, .prose-bubble, .message-text',
-      headerWrap: '.conversation-details-wrap',
-      headerIdBtn: '.conversation-details-wrap button.conversation--header-, .conversation-details-wrap button',
-      inboxName: '.conversation-details-wrap .conversation--header- span.truncate.text-label-small, .conversation-details-wrap .conversation--header- span',
-      meta: '.text-xs.flex.items-center, div.text-xs',
-      time: 'time'
-    };
-
-    const cwStyle = document.createElement('style');
-    cwStyle.id = 'emtf-cw-style';
-    cwStyle.textContent = `
+  function createSourceUi() {
+    if (!document.getElementById('emtf-cw-style')) {
+      const style = document.createElement('style');
+      style.id = 'emtf-cw-style';
+      style.textContent = `
 .emtf-cw-btn {
   display: inline-flex !important;
   align-items: center !important;
@@ -294,7 +282,8 @@
   color: #ffc7cf !important;
 }
 `;
-    (document.head || document.documentElement).append(cwStyle);
+      (document.head || document.documentElement).append(style);
+    }
 
     let toastTimer = 0;
     function showToast(text, isError = false) {
@@ -312,6 +301,62 @@
         if (toast) toast.style.display = 'none';
       }, 3500);
     }
+
+    return { showToast };
+  }
+
+  function openEchoMindHandoff({ conversationId, tenantName, lines, showToast }) {
+    const dialog = lines.join('\n');
+    const payload = {
+      conversationId,
+      tenantName,
+      dialog,
+      at: Date.now()
+    };
+    gmWrite(HANDOFF_KEY, payload);
+
+    const tenantMap = gmRead(TENANT_MAP_KEY) || {};
+    const cached = tenantName ? tenantMap[normalizeTitle(tenantName)] : null;
+    let targetUrl = 'https://www.echomind.space/tenants';
+    if (cached && cached.id) {
+      targetUrl = `https://www.echomind.space/tenants/${cached.id}/agents/answer/prompts`;
+    }
+
+    showToast(`Диалог (${lines.length} строк) отправлен. Открываю EchoMind…`);
+    if (typeof GM_openInTab === 'function') {
+      GM_openInTab(targetUrl, { active: true, insert: true });
+    } else {
+      window.open(targetUrl, '_blank');
+    }
+  }
+
+  /* ========================================================================= */
+  /* ========================= МОДУЛЬ 1: CHATWOOT ============================ */
+  /* ========================================================================= */
+
+  if (isChatwootHost) {
+    runChatwootModule();
+    return;
+  }
+
+  if (isIntercomHost) {
+    runIntercomModule();
+    return;
+  }
+
+  function runChatwootModule() {
+    const CW_SELECTORS = {
+      panel: 'ul.conversation-panel, .conversation-panel',
+      bubble: '[data-message-id]',
+      bubbleContent: '.prose.prose-bubble, .prose-bubble, .message-text',
+      headerWrap: '.conversation-details-wrap',
+      headerIdBtn: '.conversation-details-wrap button.conversation--header-, .conversation-details-wrap button',
+      inboxName: '.conversation-details-wrap .conversation--header- span.truncate.text-label-small, .conversation-details-wrap .conversation--header- span',
+      meta: '.text-xs.flex.items-center, div.text-xs',
+      time: 'time'
+    };
+
+    const { showToast } = createSourceUi();
 
     function getConversationId() {
       const match = location.pathname.match(/\/conversations\/(\d+)/i);
@@ -517,29 +562,12 @@
           return;
         }
 
-        const dialog = lines.join('\n');
-
-        const payload = {
+        openEchoMindHandoff({
           conversationId: convId,
           tenantName: inbox,
-          dialog,
-          at: Date.now()
-        };
-        gmWrite(HANDOFF_KEY, payload);
-
-        const tenantMap = gmRead(TENANT_MAP_KEY) || {};
-        const cached = inbox ? tenantMap[normalizeTitle(inbox)] : null;
-        let targetUrl = 'https://www.echomind.space/tenants';
-        if (cached && cached.id) {
-          targetUrl = `https://www.echomind.space/tenants/${cached.id}/agents/answer/prompts`;
-        }
-
-        showToast(`Диалог (${lines.length} строк) отправлен. Открываю EchoMind…`);
-        if (typeof GM_openInTab === 'function') {
-          GM_openInTab(targetUrl, { active: true, insert: true });
-        } else {
-          window.open(targetUrl, '_blank');
-        }
+          lines,
+          showToast
+        });
       } catch (err) {
         showToast(`Ошибка сбора диалога: ${err.message || err}`, true);
       } finally {
@@ -591,6 +619,308 @@
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
     scheduleInject();
     window.addEventListener('popstate', scheduleInject);
+  }
+
+  /* ========================================================================= */
+  /* ========================= МОДУЛЬ 1B: INTERCOM =========================== */
+  /* ========================================================================= */
+
+  function runIntercomModule() {
+    const IC_SELECTORS = {
+      scrollContainer: '[data-testid="conversation-stream-scroll-container"]',
+      header: '[data-testid="conversation-header"]',
+      composer: '[data-testid="composer-orchestrator"][data-conversation-id]',
+      part: '[data-testid^="conversation-part-id-"]',
+      content: '[data-testid="content-part-content"], [data-testid="user-email-content"], [data-testid="admin-email-content"], [data-testid="email-part-content"], [data-testid$="-email-content"]',
+      partText: '[data-part-text="true"]',
+      metadata: '[data-testid="metadata"]',
+      teamBtn: '[data-testid="team-assignee-selector"]'
+    };
+
+    const { showToast } = createSourceUi();
+
+    const isVisible = (el) => Boolean(el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+
+    function getActiveStream() {
+      return [...document.querySelectorAll(IC_SELECTORS.scrollContainer)].find(isVisible) || null;
+    }
+
+    function getConversationId() {
+      const pathMatch = location.pathname.match(/\/conversation\/(\d+)/i);
+      if (pathMatch) return pathMatch[1];
+      const header = [...document.querySelectorAll(`${IC_SELECTORS.header}[data-conversation-id]`)].find(isVisible);
+      if (header) return header.getAttribute('data-conversation-id') || '';
+      const composer = [...document.querySelectorAll(IC_SELECTORS.composer)].find(isVisible);
+      return composer?.getAttribute('data-conversation-id') || '';
+    }
+
+    function detectIntercomTenant(stream) {
+      const teamBtn = [...document.querySelectorAll(IC_SELECTORS.teamBtn)].find(isVisible);
+      const teamName = cleanName(teamBtn?.innerText || teamBtn?.textContent || '');
+      if (/\bemail\b/i.test(teamName)) {
+        return 'Starkbet Email';
+      }
+
+      const streamText = stream?.innerText || stream?.textContent || '';
+      if (/welcome\s+to\s+starkbet\s+support/i.test(streamText) ||
+          /support@starkbet\.com/i.test(streamText) ||
+          /\bemail\s*[→>-]|\bassigned\s+email\b/i.test(streamText)) {
+        return 'Starkbet Email';
+      }
+
+      const hasEmailDom = Boolean(stream?.querySelector(
+        '[data-testid="user-email-content"], [data-testid="admin-email-content"], [data-testid="email-metadata-container"], [data-testid="email-content"]'
+      ));
+      if (hasEmailDom) {
+        return 'Starkbet Email';
+      }
+
+      const channelTip = stream?.querySelector('[data-testid="channel-tooltip"] [aria-label*="email" i]');
+      if (channelTip) {
+        return 'Starkbet Email';
+      }
+
+      return 'Starkbet';
+    }
+
+    function isPrivateOrActivity(part) {
+      if (!part) return true;
+      const content = part.querySelector(IC_SELECTORS.content);
+      if (!content) return true;
+
+      const cls = `${part.className || ''} ${content.className || ''}`;
+      if (/bg-notice|bg-warning|bg-amber|bg-yellow|private-note|\bnote\b/i.test(cls)) return true;
+      if (part.matches('[data-testid*="note" i], [data-part-type="note"]') ||
+          part.querySelector('[data-testid*="note" i], [data-part-type="note"]')) {
+        return true;
+      }
+
+      return false;
+    }
+
+    function getPartRole(part) {
+      return part.classList.contains('justify-end') ? 'Assistant' : 'User';
+    }
+
+    function extractMediaUrls(content) {
+      if (!content) return [];
+      const urls = [];
+      const seen = new Set();
+
+      const addUrl = (url) => {
+        if (!url || typeof url !== 'string') return;
+        const clean = url.trim();
+        if (!clean || clean.startsWith('javascript:') || clean.startsWith('data:image/svg')) return;
+        if (!seen.has(clean)) {
+          seen.add(clean);
+          urls.push(clean);
+        }
+      };
+
+      const isIgnoredNode = (el) => Boolean(el.closest(
+        '[data-testid="tags"], [data-testid="metadata"], [data-testid="content-part-actions-pill"], [data-testid="avatar-root"]'
+      ));
+
+      const links = content.querySelectorAll(
+        'a[href*="downloads.intercomcdn.com"], a[href*="intercom-attachments"], .intercom-interblocks-image a[href], [data-testid="uploads"] a[href], [data-testid="image-gallery"] a[href], a[data-testid="image-thumbnail"][href], a[download]'
+      );
+      for (const a of links) {
+        if (!isIgnoredNode(a)) addUrl(a.href);
+      }
+
+      const imgs = content.querySelectorAll(
+        '[data-part-text="true"] img, .intercom-interblocks-image img, [data-testid="uploads"] img, [data-testid="image-gallery"] img, [data-testid*="attachment" i] img'
+      );
+      for (const img of imgs) {
+        if (isIgnoredNode(img)) continue;
+        const src = img.src || img.getAttribute('src') || '';
+        if (!src || /stickers|emoji|default-avatars/i.test(src)) continue;
+        const parentLink = img.closest('a[href]');
+        if (parentLink && seen.has(parentLink.href)) continue;
+        addUrl(src);
+      }
+
+      const media = content.querySelectorAll('video[src], audio[src], source[src]');
+      for (const m of media) {
+        if (!isIgnoredNode(m)) addUrl(m.src || m.getAttribute('src'));
+      }
+
+      return urls;
+    }
+
+    function extractPartLines(part, role) {
+      const content = part.querySelector(IC_SELECTORS.content);
+      if (!content) return [];
+
+      const textBox = content.querySelector(IC_SELECTORS.partText);
+      let text = '';
+      if (textBox) {
+        text = (textBox.innerText || textBox.textContent || '')
+          .replace(/\r?\n+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      } else {
+        const clone = content.cloneNode(true);
+        clone.querySelectorAll(
+          '[data-testid="tags"], [data-testid="metadata"], [data-testid="email-metadata-container"], [data-testid="uploads"], [data-testid="content-part-actions-pill"], [data-testid="avatar-root"]'
+        ).forEach(el => el.remove());
+        text = (clone.innerText || clone.textContent || '')
+          .replace(/\r?\n+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+
+      const mediaUrls = extractMediaUrls(content);
+      const result = [];
+
+      if (text) {
+        result.push(`${role}: ${text}`);
+      }
+
+      if (mediaUrls.length > 0) {
+        for (const url of mediaUrls) {
+          result.push(`${role}: ${url}`);
+        }
+      } else if (!text) {
+        if (content.querySelector('.intercom-interblocks-image, img:not([data-testid="avatar-image"])')) {
+          result.push(`${role}: [image]`);
+        } else if (content.querySelector('a[download], [data-testid*="attachment" i]')) {
+          result.push(`${role}: [attachment]`);
+        }
+      }
+
+      return result;
+    }
+
+    async function loadFullHistory(stream) {
+      if (stream.scrollHeight <= stream.clientHeight + 5) return true;
+      showToast('Собираю диалог… (подгрузка сообщений)');
+      const fromBottom = stream.scrollHeight - stream.scrollTop;
+      const pause = ms => new Promise(r => setTimeout(r, ms));
+      let lastCount = -1;
+      let lastFirstId = '';
+      let stableSince = Date.now();
+      const start = Date.now();
+      while (Date.now() - start < 20000) {
+        stream.scrollTop = 0;
+        await pause(250);
+        const parts = stream.querySelectorAll(IC_SELECTORS.part);
+        const count = parts.length;
+        const firstId = parts[0]?.getAttribute('data-testid') || '';
+        if (count !== lastCount || firstId !== lastFirstId) {
+          lastCount = count;
+          lastFirstId = firstId;
+          stableSince = Date.now();
+        } else if (Date.now() - stableSince > 1500) {
+          break;
+        }
+      }
+      stream.scrollTop = stream.scrollHeight - fromBottom;
+      return true;
+    }
+
+    async function handlePartClick(targetPart, btn) {
+      btn.disabled = true;
+      try {
+        const convId = getConversationId();
+        if (!convId) {
+          showToast('Не удалось определить ID диалога Intercom', true);
+          return;
+        }
+
+        const stream = getActiveStream();
+        if (!stream) {
+          showToast('Не найдена лента сообщений Intercom', true);
+          return;
+        }
+
+        const targetTestId = targetPart.getAttribute('data-testid') || '';
+        const targetEntityId = targetPart.closest('[data-part-entity-id]')?.getAttribute('data-part-entity-id') || '';
+
+        await loadFullHistory(stream);
+
+        const allParts = [...stream.querySelectorAll(IC_SELECTORS.part)];
+        let targetIndex = allParts.indexOf(targetPart);
+        if (targetIndex === -1 && targetEntityId) {
+          targetIndex = allParts.findIndex(p => p.closest('[data-part-entity-id]')?.getAttribute('data-part-entity-id') === targetEntityId);
+        }
+        if (targetIndex === -1 && targetTestId && targetTestId !== 'conversation-part-id-null') {
+          targetIndex = allParts.findIndex(p => p.getAttribute('data-testid') === targetTestId);
+        }
+        if (targetIndex === -1) {
+          showToast('Целевое сообщение не найдено в списке', true);
+          return;
+        }
+
+        const slice = allParts.slice(0, targetIndex + 1);
+        const lines = [];
+
+        for (const p of slice) {
+          if (isPrivateOrActivity(p)) continue;
+          const role = getPartRole(p);
+          const partLines = extractPartLines(p, role);
+          if (partLines.length) lines.push(...partLines);
+        }
+
+        if (!lines.length) {
+          showToast('Не удалось извлечь ни одного сообщения', true);
+          return;
+        }
+
+        const tenantName = detectIntercomTenant(stream);
+
+        openEchoMindHandoff({
+          conversationId: convId,
+          tenantName,
+          lines,
+          showToast
+        });
+      } catch (err) {
+        showToast(`Ошибка сбора диалога: ${err.message || err}`, true);
+      } finally {
+        setTimeout(() => { btn.disabled = false; }, 1000);
+      }
+    }
+
+    function injectButtons() {
+      const stream = getActiveStream();
+      if (!stream) return;
+
+      const parts = stream.querySelectorAll(IC_SELECTORS.part);
+      for (const part of parts) {
+        if (part.querySelector('.emtf-cw-btn')) continue;
+        if (isPrivateOrActivity(part)) continue;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'emtf-cw-btn';
+        btn.title = 'Отправить диалог до этого сообщения в EchoMind';
+        btn.textContent = '⇪';
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          handlePartClick(part, btn);
+        });
+
+        const metaRow = part.querySelector(`${IC_SELECTORS.metadata} > span`) ||
+          part.querySelector(IC_SELECTORS.metadata) ||
+          part.querySelector(IC_SELECTORS.content) ||
+          part;
+        metaRow.append(btn);
+      }
+    }
+
+    let injectTimer = 0;
+    function scheduleInject() {
+      clearTimeout(injectTimer);
+      injectTimer = setTimeout(injectButtons, 150);
+    }
+
+    const observer = new MutationObserver(scheduleInject);
+    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    scheduleInject();
+    window.addEventListener('popstate', scheduleInject);
+    setTimeout(scheduleInject, 800);
   }
 
   /* ========================================================================= */
