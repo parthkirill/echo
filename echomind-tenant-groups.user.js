@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         EchoMind Tenant Groups
 // @namespace    echomind-tenant-groups
-// @version      2.8.0
+// @version      2.8.1
 // @description  Фильтрация, сортировка и экспорт тенантов EchoMind + интеграция Chatwoot и Intercom → EchoMind Test prompts.
 // @match        https://echomind.space/*
 // @match        https://*.echomind.space/*
@@ -47,6 +47,7 @@
   const TENANT_MAP_KEY = 'emtf_tenant_map_v1';
   const TEST_HISTORY_KEY = 'emtf_test_history_v1';
   const TEST_HISTORY_OPTS_KEY = 'emtf_test_history_opts_v1';
+  const TEST_COPY_OPTS_KEY = 'emtf_test_copy_opts_v1';
   const TEST_HISTORY_LIMIT = 5;
   const HANDOFF_TTL = 5 * 60 * 1000; // 5 минут
   const SCHEMA_VERSION = 3;
@@ -2660,7 +2661,7 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
     let tenant = null;
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-    const isOurs = node => Boolean(node?.closest?.('#emtf-export, #emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-history-wrap, #emtf-history-menu'));
+    const isOurs = node => Boolean(node?.closest?.('#emtf-export, #emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-history-wrap, #emtf-history-menu, #emtf-copy-wrap, #emtf-copy-menu'));
     const visible = node => Boolean(node && node.getClientRects().length &&
       getComputedStyle(node).visibility !== 'hidden');
     const textOf = node => (node?.innerText ?? node?.textContent ?? '').trim();
@@ -4612,6 +4613,173 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+#emtf-copy-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+#emtf-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: #1d4ed8;
+  color: #ffffff;
+  font: 500 14px/1 Inter, system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+  transition: filter 0.15s ease, opacity 0.15s ease;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+#emtf-copy-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+#emtf-copy-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+#emtf-copy-menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  z-index: 2147483647;
+  width: 340px;
+  max-width: min(340px, calc(100vw - 32px));
+  max-height: 430px;
+  overflow-y: auto;
+  background: #1c2033;
+  border: 1px solid #3f4769;
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.58);
+  padding: 8px;
+  display: none;
+  color: #e9edff;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+}
+#emtf-copy-menu.open {
+  display: block;
+}
+.emtf-c-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 8px;
+  border-bottom: 1px solid #2e3450;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #a9b4d8;
+}
+.emtf-c-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.emtf-c-link {
+  background: none;
+  border: none;
+  color: #93c5fd;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+.emtf-c-link:hover {
+  background: rgba(59, 130, 246, 0.16);
+}
+.emtf-c-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.emtf-c-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.emtf-c-row:hover {
+  background: #242940;
+  border-color: #323a5a;
+}
+.emtf-c-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  flex: 1;
+  min-width: 0;
+}
+.emtf-c-label input {
+  margin-top: 2px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.emtf-c-title {
+  font-size: 13px;
+  color: #e9edff;
+  line-height: 1.25;
+}
+.emtf-c-sub {
+  font-size: 11px;
+  color: #8c98c2;
+  line-height: 1.25;
+  margin-top: 1px;
+}
+.emtf-c-only {
+  background: none;
+  border: none;
+  color: #c7d0f0;
+  opacity: 0.45;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.emtf-c-only:hover {
+  opacity: 1;
+  color: #ffffff;
+  background: rgba(59, 130, 246, 0.22);
+}
+.emtf-c-footer {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #2e3450;
+}
+.emtf-c-submit {
+  width: 100%;
+  height: 34px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: #2563eb;
+  color: #ffffff;
+  font: 500 13px/1 Inter, system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+  transition: filter 0.15s ease, opacity 0.15s ease;
+}
+.emtf-c-submit:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.emtf-c-submit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 `;
       (document.head || document.documentElement).append(st);
     }
@@ -4770,7 +4938,466 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
       }
     }
 
-    function positionHistoryMenu(btn, menu) {
+    const COPY_SECTIONS = [
+      { key: 'dialog', label: 'Диалог', header: 'Диалог', isDialog: true },
+      {
+        key: 'idea',
+        label: 'Идея',
+        sub: 'Identify Conversation Idea Result',
+        header: 'Identify Conversation Idea Result',
+        titles: ['Identify Conversation Idea Result'],
+        subtitleHint: 'Knowledge decision and search query'
+      },
+      {
+        key: 'kb',
+        label: 'Фильтр БЗ',
+        sub: 'Filter Knowledge Result',
+        header: 'Filter Knowledge Result',
+        titles: ['Filter Knowledge Result'],
+        subtitleHint: 'Original knowledge entries selected'
+      },
+      {
+        key: 'conv_answering',
+        label: 'Conversation for Answering',
+        header: 'Conversation for Answering',
+        titles: ['Conversation for Answering'],
+        subtitleHint: 'Conversation messages sent to LLM'
+      },
+      {
+        key: 'tools',
+        label: 'Вызов тула',
+        sub: 'Tools Calls',
+        header: 'Tools Calls',
+        titles: ['Tools Calls', 'Tool Calls'],
+        subtitleHint: 'Tools calls details'
+      },
+      {
+        key: 'reassign',
+        label: 'Рассуждение реасайна',
+        sub: 'Reassign Justification',
+        header: 'Reassign Justification',
+        titles: ['Reassign Justification'],
+        subtitleHint: 'Reassign justification result'
+      }
+    ];
+
+    const ALL_TRACE_TITLES = [
+      ...COPY_SECTIONS.flatMap(s => s.titles || []),
+      'Identify Conversation Idea Prompt',
+      'Filter Knowledge Prompt',
+      'Filter Knowledge Selection',
+      'Answer Prompt',
+      'Parameters for Tools Call',
+      'Tools Names',
+      'Needs to Call Tool',
+      'Answer Result',
+      'Tags Diagnostics',
+      'Tags Result',
+      'Tags Result in JSON',
+      'Tenant Id',
+      'Applied Filters'
+    ].map(t => t.toLowerCase());
+
+    function loadCopyOpts() {
+      const raw = gmRead(TEST_COPY_OPTS_KEY);
+      const opts = {};
+      for (const sec of COPY_SECTIONS) {
+        opts[sec.key] = raw && typeof raw[sec.key] === 'boolean' ? raw[sec.key] : true;
+      }
+      return opts;
+    }
+
+    function saveCopyOpts(opts) {
+      const clean = {};
+      for (const sec of COPY_SECTIONS) {
+        clean[sec.key] = Boolean(opts?.[sec.key]);
+      }
+      gmWrite(TEST_COPY_OPTS_KEY, clean);
+    }
+
+    function createCopySvg() {
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('width', '15');
+      svg.setAttribute('height', '15');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      const rect = document.createElementNS(svgNS, 'rect');
+      rect.setAttribute('width', '14');
+      rect.setAttribute('height', '14');
+      rect.setAttribute('x', '8');
+      rect.setAttribute('y', '8');
+      rect.setAttribute('rx', '2');
+      rect.setAttribute('ry', '2');
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute('d', 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2');
+      svg.append(rect, path);
+      return svg;
+    }
+
+    async function copyToClipboard(text, hostRoot) {
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (_) { /* fallback ниже */ }
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+      (hostRoot || document.body).append(area);
+      area.focus();
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      return ok;
+    }
+
+    function countKnownTitlesIn(node) {
+      const seen = new Set();
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const val = (walker.currentNode.nodeValue || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        if (!val || val.length > 80) continue;
+        const el = walker.currentNode.parentElement;
+        if (!el || isOurs(el) || el.closest('pre, code, textarea, script, style')) continue;
+        if (ALL_TRACE_TITLES.includes(val)) seen.add(val);
+      }
+      return seen.size;
+    }
+
+    function findTraceSection(root, sectionDef) {
+      if (!root || !sectionDef?.titles?.length) return null;
+      const wanted = new Set(sectionDef.titles.map(t => t.toLowerCase()));
+      const candidates = [];
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const raw = walker.currentNode.nodeValue;
+        if (!raw || raw.length > 90) continue;
+        const val = raw.trim().replace(/\s+/g, ' ').toLowerCase();
+        if (!wanted.has(val)) continue;
+        const el = walker.currentNode.parentElement;
+        if (!el || isOurs(el) || el.closest('textarea, input, pre, code, script, style') || !visible(el)) continue;
+        candidates.push(el);
+      }
+      if (!candidates.length) return null;
+
+      const labelEl = candidates.find(el => el.closest('button, [role="button"], summary, [aria-expanded]')) || candidates[0];
+      const toggle = labelEl.closest('button, [role="button"], summary') ||
+        labelEl.closest('[aria-expanded]') ||
+        labelEl.parentElement;
+
+      let container = toggle?.tagName === 'SUMMARY'
+        ? (toggle.closest('details') || toggle.parentElement)
+        : (toggle?.parentElement || labelEl.parentElement);
+
+      if (toggle?.tagName !== 'SUMMARY') {
+        let cur = toggle?.parentElement;
+        for (let depth = 0; cur && cur !== root && depth < 4; depth++, cur = cur.parentElement) {
+          if (countKnownTitlesIn(cur) > 1) break;
+          container = cur;
+          if (cur.hasAttribute('data-state') || cur.querySelector('pre, code, textarea')) break;
+        }
+      }
+
+      return { toggle, container, labelEl };
+    }
+
+    function isTraceSectionOpen(item) {
+      if (!item?.toggle || !item?.container) return false;
+      if (item.toggle.tagName === 'SUMMARY') {
+        return Boolean(item.container.hasAttribute?.('open'));
+      }
+      const aria = item.toggle.getAttribute?.('aria-expanded');
+      if (aria === 'true') return true;
+      if (aria === 'false') return false;
+      const stateAttr = item.toggle.getAttribute?.('data-state') || item.container.getAttribute?.('data-state');
+      if (stateAttr === 'open') return true;
+      if (stateAttr === 'closed') return false;
+      if (item.toggle.querySelector('svg.lucide-chevron-up, svg[class*="chevron-up"]')) return true;
+      if (item.toggle.querySelector('svg.lucide-chevron-down, svg[class*="chevron-down"]')) return false;
+      return Boolean(item.container.querySelector('pre, [role="region"]'));
+    }
+
+    function readTraceSectionContent(item, sectionDef) {
+      const { toggle, container } = item || {};
+      if (!container) return '';
+
+      const pres = [...container.querySelectorAll('pre')].filter(el =>
+        !isOurs(el) && !(toggle && toggle.contains(el))
+      );
+      if (pres.length) {
+        return pres.map(el => (el.textContent ?? el.innerText ?? '').trim()).filter(Boolean).join('\n\n');
+      }
+
+      const areas = [...container.querySelectorAll('textarea')].filter(el =>
+        !isOurs(el) && !(toggle && toggle.contains(el)) && el.value?.trim()
+      );
+      if (areas.length) {
+        return areas.map(el => el.value.trim()).join('\n\n');
+      }
+
+      const codes = [...container.querySelectorAll('code')].filter(el =>
+        !isOurs(el) && !(toggle && toggle.contains(el)) && (el.textContent || '').trim()
+      );
+      if (codes.length && codes.some(c => (c.textContent || '').trim().length >= 2)) {
+        return codes.map(el => (el.textContent || '').trim()).join('\n\n');
+      }
+
+      const clone = container.cloneNode(true);
+      if (toggle) {
+        const idx = [...container.children].findIndex(ch => ch === toggle || ch.contains(toggle));
+        if (idx >= 0 && clone.children[idx]) clone.children[idx].remove();
+      }
+      clone.querySelectorAll('button, svg, script, style').forEach(el => el.remove());
+
+      let lines = (clone.textContent || '').split(/\r?\n/).map(s => s.trimEnd());
+      while (lines.length && !lines[0].trim()) lines.shift();
+      while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+
+      const titlesLower = new Set((sectionDef.titles || []).map(t => t.toLowerCase()));
+      if (lines.length && titlesLower.has(lines[0].trim().toLowerCase())) lines.shift();
+      if (sectionDef.subtitleHint && lines.length &&
+          lines[0].trim().toLowerCase().includes(sectionDef.subtitleHint.toLowerCase())) {
+        lines.shift();
+      }
+      while (lines.length && !lines[0].trim()) lines.shift();
+      return lines.join('\n').trim();
+    }
+
+    async function extractTraceSectionText(root, sectionDef) {
+      let item = findTraceSection(root, sectionDef);
+      if (!item) return { found: false, text: '' };
+
+      let openedByUs = false;
+      try {
+        if (!isTraceSectionOpen(item) && item.toggle && !DANGER_RE.test(textOf(item.toggle))) {
+          item.toggle.click();
+          openedByUs = true;
+          await waitFor(() => {
+            const fresh = findTraceSection(root, sectionDef);
+            return fresh && (isTraceSectionOpen(fresh) || readTraceSectionContent(fresh, sectionDef));
+          }, 1800, 80);
+          await sleep(100);
+          item = findTraceSection(root, sectionDef) || item;
+        }
+        const text = readTraceSectionContent(item, sectionDef);
+        return { found: true, text };
+      } finally {
+        if (openedByUs) {
+          const fresh = findTraceSection(root, sectionDef);
+          if (fresh && isTraceSectionOpen(fresh) && fresh.toggle && !DANGER_RE.test(textOf(fresh.toggle))) {
+            fresh.toggle.click();
+            await sleep(60);
+          }
+        }
+      }
+    }
+
+    async function copyOnlyDialogue() {
+      const root = findTestRoot() || document;
+      const textarea = findTestTextarea(root) ||
+        [...root.querySelectorAll('textarea.resize-y, textarea')].find(t => !isOurs(t) && visible(t));
+      const dialog = textarea?.value?.trim() || '';
+      if (!dialog) {
+        showEchoMindToast('Поле диалога пустое', true);
+        return;
+      }
+      const ok = await copyToClipboard(dialog, root);
+      showEchoMindToast(ok ? 'Диалог скопирован' : 'Не удалось скопировать в буфер', !ok);
+    }
+
+    async function collectAndCopySelected() {
+      const opts = loadCopyOpts();
+      const selected = COPY_SECTIONS.filter(sec => opts[sec.key]);
+      if (!selected.length) {
+        showEchoMindToast('Выберите хотя бы один пункт для копирования', true);
+        return;
+      }
+
+      const root = findTestRoot() || document;
+      const chunks = [];
+      const missing = [];
+
+      for (const sec of selected) {
+        if (sec.isDialog) {
+          const textarea = findTestTextarea(root) ||
+            [...root.querySelectorAll('textarea.resize-y, textarea')].find(t => !isOurs(t) && visible(t));
+          const dialog = textarea?.value?.trim() || '';
+          if (dialog) {
+            chunks.push(`=== ${sec.header} ===\n${dialog}`);
+          } else {
+            missing.push(sec.label);
+          }
+          continue;
+        }
+
+        const res = await extractTraceSectionText(root, sec);
+        if (res.found && res.text) {
+          chunks.push(`=== ${sec.header} ===\n${res.text}`);
+        } else {
+          missing.push(sec.label);
+        }
+      }
+
+      if (!chunks.length) {
+        showEchoMindToast('Нечего копировать — сначала запустите тест или заполните диалог', true);
+        return;
+      }
+
+      const finalText = chunks.join('\n\n');
+      const ok = await copyToClipboard(finalText, root);
+      if (!ok) {
+        showEchoMindToast('Не удалось скопировать в буфер', true);
+        return;
+      }
+      const note = missing.length ? ` (нет данных: ${missing.join(', ')})` : '';
+      showEchoMindToast(`Скопировано: ${chunks.length}/${selected.length}${note}`);
+    }
+
+    let copyBusy = false;
+
+    function closeCopyMenu() {
+      const menu = document.getElementById('emtf-copy-menu');
+      if (menu) menu.classList.remove('open');
+    }
+
+    function renderCopyMenu() {
+      const menu = document.getElementById('emtf-copy-menu');
+      if (!menu) return;
+      const opts = loadCopyOpts();
+      menu.replaceChildren();
+
+      const head = document.createElement('div');
+      head.className = 'emtf-c-head';
+      const title = document.createElement('span');
+      title.textContent = 'Что скопировать';
+
+      const headActions = document.createElement('div');
+      headActions.className = 'emtf-c-head-actions';
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'emtf-c-link';
+      allBtn.textContent = 'Все';
+      allBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = {};
+        for (const s of COPY_SECTIONS) next[s.key] = true;
+        saveCopyOpts(next);
+        renderCopyMenu();
+      });
+      const noneBtn = document.createElement('button');
+      noneBtn.type = 'button';
+      noneBtn.className = 'emtf-c-link';
+      noneBtn.textContent = 'Снять';
+      noneBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = {};
+        for (const s of COPY_SECTIONS) next[s.key] = false;
+        saveCopyOpts(next);
+        renderCopyMenu();
+      });
+      headActions.append(allBtn, noneBtn);
+      head.append(title, headActions);
+      menu.append(head);
+
+      const listEl = document.createElement('div');
+      listEl.className = 'emtf-c-list';
+
+      const updateSubmit = () => {
+        const submit = menu.querySelector('.emtf-c-submit');
+        if (!submit) return;
+        const cur = loadCopyOpts();
+        const n = COPY_SECTIONS.filter(s => cur[s.key]).length;
+        submit.textContent = n ? `Copy (${n})` : 'Copy';
+        submit.disabled = n === 0;
+      };
+
+      for (const sec of COPY_SECTIONS) {
+        const row = document.createElement('div');
+        row.className = 'emtf-c-row';
+
+        const lbl = document.createElement('label');
+        lbl.className = 'emtf-c-label';
+
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = Boolean(opts[sec.key]);
+        chk.addEventListener('change', (e) => {
+          e.stopPropagation();
+          const next = loadCopyOpts();
+          next[sec.key] = chk.checked;
+          saveCopyOpts(next);
+          updateSubmit();
+        });
+
+        const txtWrap = document.createElement('div');
+        const mainTitle = document.createElement('div');
+        mainTitle.className = 'emtf-c-title';
+        mainTitle.textContent = sec.label;
+        txtWrap.append(mainTitle);
+        if (sec.sub) {
+          const subTitle = document.createElement('div');
+          subTitle.className = 'emtf-c-sub';
+          subTitle.textContent = sec.sub;
+          txtWrap.append(subTitle);
+        }
+        lbl.append(chk, txtWrap);
+        row.append(lbl);
+
+        if (sec.isDialog) {
+          const onlyBtn = document.createElement('button');
+          onlyBtn.type = 'button';
+          onlyBtn.className = 'emtf-c-only';
+          onlyBtn.title = 'Скопировать только текст диалога без заголовков';
+          onlyBtn.textContent = 'Only dialogue';
+          onlyBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            closeCopyMenu();
+            await copyOnlyDialogue();
+          });
+          row.append(onlyBtn);
+        }
+
+        listEl.append(row);
+      }
+      menu.append(listEl);
+
+      const footer = document.createElement('div');
+      footer.className = 'emtf-c-footer';
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'button';
+      submitBtn.className = 'emtf-c-submit';
+      submitBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (copyBusy) return;
+        closeCopyMenu();
+        const copyBtn = document.getElementById('emtf-copy-btn');
+        copyBusy = true;
+        if (copyBtn) copyBtn.disabled = true;
+        try {
+          await collectAndCopySelected();
+        } catch (err) {
+          showEchoMindToast(`Ошибка копирования: ${err.message || err}`, true);
+        } finally {
+          copyBusy = false;
+          if (copyBtn) copyBtn.disabled = false;
+        }
+      });
+      footer.append(submitBtn);
+      menu.append(footer);
+      updateSubmit();
+    }
+
+    function positionActionMenu(btn, menu, width = 430) {
       const rect = btn.getBoundingClientRect();
       const spaceBelow = window.innerHeight - rect.bottom;
       const spaceAbove = rect.top;
@@ -4781,7 +5408,7 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
         menu.style.bottom = 'auto';
         menu.style.top = 'calc(100% + 8px)';
       }
-      if (rect.left + 430 > window.innerWidth - 16) {
+      if (rect.left + width > window.innerWidth - 16) {
         menu.style.left = 'auto';
         menu.style.right = '0';
       } else {
@@ -4813,6 +5440,53 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
       });
     }
 
+    function ensureCopyButton(runBtn, anchorEl) {
+      if (!runBtn || !anchorEl) return;
+      ensureHistoryStyles();
+      const existing = anchorEl.nextElementSibling;
+      if (existing && existing.id === 'emtf-copy-wrap') {
+        const existingBtn = existing.querySelector('#emtf-copy-btn');
+        if (existingBtn) syncHistoryButtonStyle(runBtn, existing, existingBtn);
+        return;
+      }
+
+      document.querySelectorAll('#emtf-copy-wrap').forEach(el => el.remove());
+
+      const wrap = document.createElement('span');
+      wrap.id = 'emtf-copy-wrap';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'emtf-copy-btn';
+      btn.title = 'Скопировать диалог и выбранные шаги теста';
+
+      const label = document.createElement('span');
+      label.textContent = 'Copy';
+      btn.append(createCopySvg(), label);
+
+      const menu = document.createElement('div');
+      menu.id = 'emtf-copy-menu';
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (copyBusy) return;
+        const willOpen = !menu.classList.contains('open');
+        if (willOpen) {
+          closeHistoryMenu();
+          renderCopyMenu();
+          positionActionMenu(btn, menu, 340);
+          menu.classList.add('open');
+        } else {
+          closeCopyMenu();
+        }
+      });
+
+      wrap.append(btn, menu);
+      anchorEl.insertAdjacentElement('afterend', wrap);
+      syncHistoryButtonStyle(runBtn, wrap, btn);
+    }
+
     function ensureHistoryButton() {
       const runBtn = findRunTestButton();
       if (!runBtn) return;
@@ -4823,6 +5497,7 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
         const existingBtn = existing.querySelector('#emtf-history-btn');
         if (existingBtn) syncHistoryButtonStyle(runBtn, existing, existingBtn);
         updateHistoryButtonCount();
+        ensureCopyButton(runBtn, existing);
         return;
       }
 
@@ -4851,8 +5526,9 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
         if (historyBusy) return;
         const willOpen = !menu.classList.contains('open');
         if (willOpen) {
+          closeCopyMenu();
           renderHistoryMenu();
-          positionHistoryMenu(btn, menu);
+          positionActionMenu(btn, menu, 430);
           menu.classList.add('open');
         } else {
           closeHistoryMenu();
@@ -4863,6 +5539,7 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
       runBtn.insertAdjacentElement('afterend', wrap);
       syncHistoryButtonStyle(runBtn, wrap, btn);
       updateHistoryButtonCount();
+      ensureCopyButton(runBtn, wrap);
     }
 
     if (!window.__EMTF_HISTORY_EVENTS__) {
@@ -4871,6 +5548,10 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
         const menu = document.getElementById('emtf-history-menu');
         if (menu?.classList.contains('open') && !event.target?.closest?.('#emtf-history-wrap')) {
           closeHistoryMenu();
+        }
+        const copyMenu = document.getElementById('emtf-copy-menu');
+        if (copyMenu?.classList.contains('open') && !event.target?.closest?.('#emtf-copy-wrap')) {
+          closeCopyMenu();
         }
         const clickedBtn = event.target?.closest?.('button');
         if (!clickedBtn || isOurs(clickedBtn)) return;
@@ -4899,9 +5580,11 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
       document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
           const menu = document.getElementById('emtf-history-menu');
-          if (menu?.classList.contains('open')) {
+          const copyMenu = document.getElementById('emtf-copy-menu');
+          if (menu?.classList.contains('open') || copyMenu?.classList.contains('open')) {
             event.stopPropagation();
             closeHistoryMenu();
+            closeCopyMenu();
           }
         }
       }, true);
@@ -4977,10 +5660,10 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
   refresh();
   exporter.check();
   const observer = new MutationObserver(records => {
-    if (records.some(record => !record.target.closest?.('#emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-export, #emtf-toast, #emtf-history-wrap, #emtf-history-menu') &&
+    if (records.some(record => !record.target.closest?.('#emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-export, #emtf-toast, #emtf-history-wrap, #emtf-history-menu, #emtf-copy-wrap, #emtf-copy-menu') &&
           (record.removedNodes.length > 0 ||
            [...record.addedNodes].some(node => node !== toolbar && node !== viewBox &&
-             !['emtf-editor-host', 'emtf-export', 'emtf-toast', 'emtf-history-wrap', 'emtf-history-menu', 'emtf-history-style'].includes(node.id))))) {
+             !['emtf-editor-host', 'emtf-export', 'emtf-toast', 'emtf-history-wrap', 'emtf-history-menu', 'emtf-copy-wrap', 'emtf-copy-menu', 'emtf-history-style'].includes(node.id))))) {
       scheduleRefresh();
       exporter.check();
     }
