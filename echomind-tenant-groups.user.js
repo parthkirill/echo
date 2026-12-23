@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         EchoMind Tenant Groups
 // @namespace    echomind-tenant-groups
-// @version      2.8.2
+// @version      2.8.3
 // @description  Фильтрация, сортировка и экспорт тенантов EchoMind + интеграция Chatwoot и Intercom → EchoMind Test prompts.
 // @match        https://echomind.space/*
 // @match        https://*.echomind.space/*
@@ -49,7 +49,7 @@
   const TEST_HISTORY_OPTS_KEY = 'emtf_test_history_opts_v1';
   const TEST_COPY_OPTS_KEY = 'emtf_test_copy_opts_v1';
   const TEST_HISTORY_LIMIT = 5;
-  const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? GM_info.script.version : '2.8.2';
+  const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? GM_info.script.version : '2.8.3';
   const HANDOFF_TTL = 5 * 60 * 1000; // 5 минут
   const SCHEMA_VERSION = 3;
   const ALL = '__all__';
@@ -794,31 +794,126 @@
       return result;
     }
 
-    async function loadFullHistory(stream) {
-      if (stream.scrollHeight <= stream.clientHeight + 5) return true;
-      showToast('Собираю диалог… (подгрузка сообщений)');
-      const fromBottom = stream.scrollHeight - stream.scrollTop;
+    function getPartKey(part) {
+      const entityId = part.closest('[data-part-entity-id]')?.getAttribute('data-part-entity-id') || '';
+      if (entityId) return `entity:${entityId}`;
+      const testId = part.getAttribute('data-testid') || '';
+      if (testId && testId !== 'conversation-part-id-null') return `testid:${testId}`;
+      const dataIndex = part.closest('[data-index]')?.getAttribute('data-index') || '';
+      const role = getPartRole(part);
+      const snippet = (part.querySelector(IC_SELECTORS.partText)?.textContent || part.textContent || '')
+        .replace(/\s+/g, ' ').trim().slice(0, 60);
+      return `idx:${dataIndex}:${role}:${snippet}`;
+    }
+
+    async function collectPartsProgressive(stream, targetPart) {
       const pause = ms => new Promise(r => setTimeout(r, ms));
-      let lastCount = -1;
-      let lastFirstId = '';
-      let stableSince = Date.now();
-      const start = Date.now();
-      while (Date.now() - start < 20000) {
-        stream.scrollTop = 0;
-        await pause(250);
-        const parts = stream.querySelectorAll(IC_SELECTORS.part);
-        const count = parts.length;
-        const firstId = parts[0]?.getAttribute('data-testid') || '';
-        if (count !== lastCount || firstId !== lastFirstId) {
-          lastCount = count;
-          lastFirstId = firstId;
-          stableSince = Date.now();
-        } else if (Date.now() - stableSince > 1500) {
-          break;
+      const targetKey = getPartKey(targetPart);
+      const targetEntityId = targetPart.closest('[data-part-entity-id]')?.getAttribute('data-part-entity-id') || '';
+      const targetTestId = targetPart.getAttribute('data-testid') || '';
+      const targetRole = getPartRole(targetPart);
+      const targetSnippet = (targetPart.querySelector(IC_SELECTORS.partText)?.textContent || targetPart.textContent || '')
+        .replace(/\s+/g, ' ').trim().slice(0, 60);
+
+      const matchesTarget = (part, key) => {
+        if (part === targetPart || key === targetKey) return true;
+        const entityId = part.closest('[data-part-entity-id]')?.getAttribute('data-part-entity-id') || '';
+        if (targetEntityId && entityId === targetEntityId) return true;
+        const testId = part.getAttribute('data-testid') || '';
+        if (targetTestId && targetTestId !== 'conversation-part-id-null' && testId === targetTestId) return true;
+        if (!targetEntityId && targetSnippet && getPartRole(part) === targetRole) {
+          const snippet = (part.querySelector(IC_SELECTORS.partText)?.textContent || part.textContent || '')
+            .replace(/\s+/g, ' ').trim().slice(0, 60);
+          if (snippet === targetSnippet) return true;
         }
+        return false;
+      };
+
+      const collected = new Map();
+      let foundTargetKey = null;
+      let isEmail = detectIntercomTenant(stream) === 'Starkbet Email';
+
+      const harvestVisible = () => {
+        if (!isEmail && detectIntercomTenant(stream) === 'Starkbet Email') {
+          isEmail = true;
+        }
+        const parts = [...stream.querySelectorAll(IC_SELECTORS.part)];
+        for (const p of parts) {
+          if (isPrivateOrActivity(p)) continue;
+          const key = getPartKey(p);
+          const role = getPartRole(p);
+          const lines = extractPartLines(p, role);
+          const idxRaw = p.closest('[data-index]')?.getAttribute('data-index');
+          const dataIndex = idxRaw != null && /^\d+$/.test(idxRaw) ? parseInt(idxRaw, 10) : NaN;
+          const isTarget = matchesTarget(p, key);
+          if (isTarget) foundTargetKey = key;
+          if (!collected.has(key)) {
+            collected.set(key, { key, dataIndex, lines, isTarget });
+          } else if (isTarget) {
+            collected.get(key).isTarget = true;
+          }
+        }
+      };
+
+      const needsScroll = stream.scrollHeight > stream.clientHeight + 5;
+      if (!needsScroll) {
+        harvestVisible();
+        const items = [...collected.values()];
+        return { items, foundTargetKey, isEmail };
       }
-      stream.scrollTop = stream.scrollHeight - fromBottom;
-      return true;
+
+      showToast('Собираю диалог… (подгрузка сообщений)');
+      const origFromBottom = stream.scrollHeight - stream.scrollTop;
+
+      try {
+        // Фаза 1: прокручиваем в самый верх и ждём подгрузки старых сообщений
+        let lastFirstKey = '';
+        let lastHeight = -1;
+        let stableSince = Date.now();
+        const topStart = Date.now();
+        while (Date.now() - topStart < 15000) {
+          stream.scrollTop = 0;
+          await pause(220);
+          const firstPart = stream.querySelector(IC_SELECTORS.part);
+          const firstKey = firstPart ? getPartKey(firstPart) : '';
+          const h = stream.scrollHeight;
+          if (firstKey !== lastFirstKey || h !== lastHeight) {
+            lastFirstKey = firstKey;
+            lastHeight = h;
+            stableSince = Date.now();
+          } else if (Date.now() - stableSince > 1200) {
+            break;
+          }
+        }
+
+        // Фаза 2: проходим сверху вниз с перекрытием (для виртуализированного списка Intercom)
+        stream.scrollTop = 0;
+        await pause(150);
+        harvestVisible();
+
+        const walkStart = Date.now();
+        let lastTop = -1;
+        for (let step = 0; step < 150 && Date.now() - walkStart < 25000; step++) {
+          if (foundTargetKey) break;
+          const maxScroll = Math.max(0, stream.scrollHeight - stream.clientHeight);
+          const curTop = stream.scrollTop;
+          if (curTop >= maxScroll - 2 && lastTop === curTop) break;
+          lastTop = curTop;
+          const delta = Math.max(250, Math.floor(stream.clientHeight * 0.7));
+          stream.scrollTop = Math.min(maxScroll, curTop + delta);
+          await pause(160);
+          harvestVisible();
+        }
+      } finally {
+        stream.scrollTop = Math.max(0, stream.scrollHeight - origFromBottom);
+      }
+
+      const items = [...collected.values()];
+      const allHaveIndex = items.length > 0 && items.every(it => Number.isFinite(it.dataIndex));
+      if (allHaveIndex) {
+        items.sort((a, b) => a.dataIndex - b.dataIndex);
+      }
+      return { items, foundTargetKey, isEmail };
     }
 
     async function handlePartClick(targetPart, btn) {
@@ -836,32 +931,17 @@
           return;
         }
 
-        const targetTestId = targetPart.getAttribute('data-testid') || '';
-        const targetEntityId = targetPart.closest('[data-part-entity-id]')?.getAttribute('data-part-entity-id') || '';
+        const { items, foundTargetKey, isEmail } = await collectPartsProgressive(stream, targetPart);
 
-        await loadFullHistory(stream);
-
-        const allParts = [...stream.querySelectorAll(IC_SELECTORS.part)];
-        let targetIndex = allParts.indexOf(targetPart);
-        if (targetIndex === -1 && targetEntityId) {
-          targetIndex = allParts.findIndex(p => p.closest('[data-part-entity-id]')?.getAttribute('data-part-entity-id') === targetEntityId);
-        }
-        if (targetIndex === -1 && targetTestId && targetTestId !== 'conversation-part-id-null') {
-          targetIndex = allParts.findIndex(p => p.getAttribute('data-testid') === targetTestId);
-        }
-        if (targetIndex === -1) {
+        let targetIdx = foundTargetKey ? items.findIndex(it => it.key === foundTargetKey || it.isTarget) : items.findIndex(it => it.isTarget);
+        if (targetIdx === -1) {
           showToast('Целевое сообщение не найдено в списке', true);
           return;
         }
 
-        const slice = allParts.slice(0, targetIndex + 1);
         const lines = [];
-
-        for (const p of slice) {
-          if (isPrivateOrActivity(p)) continue;
-          const role = getPartRole(p);
-          const partLines = extractPartLines(p, role);
-          if (partLines.length) lines.push(...partLines);
+        for (const item of items.slice(0, targetIdx + 1)) {
+          if (item.lines.length) lines.push(...item.lines);
         }
 
         if (!lines.length) {
@@ -869,7 +949,7 @@
           return;
         }
 
-        const tenantName = detectIntercomTenant(stream);
+        const tenantName = isEmail ? 'Starkbet Email' : detectIntercomTenant(stream);
 
         openEchoMindHandoff({
           conversationId: convId,
