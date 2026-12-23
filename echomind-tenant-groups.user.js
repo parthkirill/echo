@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         EchoMind Tenant Groups
 // @namespace    echomind-tenant-groups
-// @version      2.8.1
+// @version      2.8.2
 // @description  Фильтрация, сортировка и экспорт тенантов EchoMind + интеграция Chatwoot и Intercom → EchoMind Test prompts.
 // @match        https://echomind.space/*
 // @match        https://*.echomind.space/*
@@ -49,6 +49,7 @@
   const TEST_HISTORY_OPTS_KEY = 'emtf_test_history_opts_v1';
   const TEST_COPY_OPTS_KEY = 'emtf_test_copy_opts_v1';
   const TEST_HISTORY_LIMIT = 5;
+  const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? GM_info.script.version : '2.8.2';
   const HANDOFF_TTL = 5 * 60 * 1000; // 5 минут
   const SCHEMA_VERSION = 3;
   const ALL = '__all__';
@@ -2661,7 +2662,7 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
     let tenant = null;
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-    const isOurs = node => Boolean(node?.closest?.('#emtf-export, #emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-history-wrap, #emtf-history-menu, #emtf-copy-wrap, #emtf-copy-menu'));
+    const isOurs = node => Boolean(node?.closest?.('#emtf-export, #emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-history-wrap, #emtf-history-menu, #emtf-copy-wrap, #emtf-copy-menu, #emtf-version-badge'));
     const visible = node => Boolean(node && node.getClientRects().length &&
       getComputedStyle(node).visibility !== 'hidden');
     const textOf = node => (node?.innerText ?? node?.textContent ?? '').trim();
@@ -4780,6 +4781,22 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
   opacity: 0.45;
   cursor: not-allowed;
 }
+#emtf-version-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(148, 163, 184, 0.08);
+  color: rgba(169, 180, 216, 0.72);
+  font: 500 11px/1.3 Inter, system-ui, -apple-system, sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+  vertical-align: middle;
+  white-space: nowrap;
+  user-select: none;
+}
 `;
       (document.head || document.documentElement).append(st);
     }
@@ -5487,7 +5504,41 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
       syncHistoryButtonStyle(runBtn, wrap, btn);
     }
 
+    function findTestHeaderTitle(root) {
+      if (!root) return null;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const val = (walker.currentNode.nodeValue || '').trim().replace(/\s+/g, ' ');
+        if (!/^test\s+(?:text\s+)?prompts$/i.test(val)) continue;
+        const el = walker.currentNode.parentElement;
+        if (!el || isOurs(el) || el.closest('button, textarea, input, pre, code, script, style') || !visible(el)) continue;
+        return el;
+      }
+      return null;
+    }
+
+    function ensureVersionBadge() {
+      const root = findTestRoot();
+      if (!root) return;
+      const titleEl = findTestHeaderTitle(root);
+      if (!titleEl) return;
+      ensureHistoryStyles();
+      const existing = titleEl.querySelector('#emtf-version-badge');
+      const label = `Echo Group Script v${SCRIPT_VERSION}`;
+      if (existing) {
+        if (existing.textContent !== label) existing.textContent = label;
+        return;
+      }
+      document.querySelectorAll('#emtf-version-badge').forEach(el => el.remove());
+      const badge = document.createElement('span');
+      badge.id = 'emtf-version-badge';
+      badge.title = `Установленная версия EchoMind Tenant Groups: v${SCRIPT_VERSION}`;
+      badge.textContent = label;
+      titleEl.append(badge);
+    }
+
     function ensureHistoryButton() {
+      ensureVersionBadge();
       const runBtn = findRunTestButton();
       if (!runBtn) return;
 
@@ -5660,10 +5711,10 @@ footer { color: #a6b2d8; font-size: 12px; text-align: center; margin: 22px 0 0; 
   refresh();
   exporter.check();
   const observer = new MutationObserver(records => {
-    if (records.some(record => !record.target.closest?.('#emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-export, #emtf-toast, #emtf-history-wrap, #emtf-history-menu, #emtf-copy-wrap, #emtf-copy-menu') &&
+    if (records.some(record => !record.target.closest?.('#emtf-toolbar, #emtf-view, #emtf-editor-host, #emtf-export, #emtf-toast, #emtf-history-wrap, #emtf-history-menu, #emtf-copy-wrap, #emtf-copy-menu, #emtf-version-badge') &&
           (record.removedNodes.length > 0 ||
            [...record.addedNodes].some(node => node !== toolbar && node !== viewBox &&
-             !['emtf-editor-host', 'emtf-export', 'emtf-toast', 'emtf-history-wrap', 'emtf-history-menu', 'emtf-copy-wrap', 'emtf-copy-menu', 'emtf-history-style'].includes(node.id))))) {
+             !['emtf-editor-host', 'emtf-export', 'emtf-toast', 'emtf-history-wrap', 'emtf-history-menu', 'emtf-copy-wrap', 'emtf-copy-menu', 'emtf-version-badge', 'emtf-history-style'].includes(node.id))))) {
       scheduleRefresh();
       exporter.check();
     }
