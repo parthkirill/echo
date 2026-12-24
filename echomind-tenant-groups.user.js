@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         EchoMind Tenant Groups
 // @namespace    echomind-tenant-groups
-// @version      2.8.3
+// @version      2.8.4
 // @description  Фильтрация, сортировка и экспорт тенантов EchoMind + интеграция Chatwoot и Intercom → EchoMind Test prompts.
 // @match        https://echomind.space/*
 // @match        https://*.echomind.space/*
@@ -49,7 +49,7 @@
   const TEST_HISTORY_OPTS_KEY = 'emtf_test_history_opts_v1';
   const TEST_COPY_OPTS_KEY = 'emtf_test_copy_opts_v1';
   const TEST_HISTORY_LIMIT = 5;
-  const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? GM_info.script.version : '2.8.3';
+  const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? GM_info.script.version : '2.8.4';
   const HANDOFF_TTL = 5 * 60 * 1000; // 5 минут
   const SCHEMA_VERSION = 3;
   const ALL = '__all__';
@@ -163,6 +163,23 @@
     'starkbet_email': 'Starkbet Email',
     'starkbet email': 'Starkbet Email',
 
+    // Pakkabet / Apple
+    'pakkabet': 'Apple',
+    'pakka': 'Apple',
+    'pakkabet_india': 'Apple',
+    'pakkabet india': 'Apple',
+    'pakkabet_chat': 'Apple',
+    'pakkabet chat': 'Apple',
+    'pakkabet_telegram': 'Apple',
+    'pakkabet telegram': 'Apple',
+    'pakkabet_tg': 'Apple',
+    'pakkabet tg': 'Apple',
+    'pakkabet_vip': 'Apple',
+    'pakkabet vip': 'Apple',
+    'pakkabet_email': 'Apple',
+    'pakkabet email': 'Apple',
+    'apple': 'Apple',
+
     // Platabet / Другие
     'platabet': 'Platabet',
     'platabet_telegram': 'Platabet Telegram',
@@ -205,6 +222,10 @@
     // Crorewin India (и любые варианты с India) -> 'Crorewin' / 'Crorewin Email'
     if (/\bcrorewin\b/i.test(spaceNorm) && /\bindia\b/i.test(spaceNorm)) {
       return /\bemail\b/i.test(spaceNorm) ? 'Crorewin Email' : 'Crorewin';
+    }
+    // Pakkabet (всё пока ведёт в единственный тенант Apple)
+    if (/\bpakkabet\b/i.test(spaceNorm)) {
+      return 'Apple';
     }
 
     // По умолчанию заменяем подчеркивания на пробелы
@@ -1050,6 +1071,10 @@
     {
       id: 'starkbet', name: 'Starkbet',
       tenants: ['Starkbet', 'Starkbet Telegram', 'Starkbet Email']
+    },
+    {
+      id: 'pakkabet', name: 'Pakkabet',
+      tenants: ['Apple']
     },
     {
       id: 'other', name: 'Другие',
