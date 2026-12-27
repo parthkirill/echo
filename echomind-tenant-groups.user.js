@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         EchoMind Tenant Groups
 // @namespace    echomind-tenant-groups
-// @version      2.8.4
+// @version      2.8.5
 // @description  Фильтрация, сортировка и экспорт тенантов EchoMind + интеграция Chatwoot и Intercom → EchoMind Test prompts.
 // @match        https://echomind.space/*
 // @match        https://*.echomind.space/*
@@ -49,7 +49,7 @@
   const TEST_HISTORY_OPTS_KEY = 'emtf_test_history_opts_v1';
   const TEST_COPY_OPTS_KEY = 'emtf_test_copy_opts_v1';
   const TEST_HISTORY_LIMIT = 5;
-  const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? GM_info.script.version : '2.8.4';
+  const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) ? GM_info.script.version : '2.8.5';
   const HANDOFF_TTL = 5 * 60 * 1000; // 5 минут
   const SCHEMA_VERSION = 3;
   const ALL = '__all__';
@@ -178,6 +178,10 @@
     'pakkabet vip': 'Apple',
     'pakkabet_email': 'Apple',
     'pakkabet email': 'Apple',
+    'pakkabetsupport_bot': 'Apple',
+    'pakkabetsupport bot': 'Apple',
+    'pakkabet_support_bot': 'Apple',
+    'pakkabet support bot': 'Apple',
     'apple': 'Apple',
 
     // Platabet / Другие
@@ -223,8 +227,8 @@
     if (/\bcrorewin\b/i.test(spaceNorm) && /\bindia\b/i.test(spaceNorm)) {
       return /\bemail\b/i.test(spaceNorm) ? 'Crorewin Email' : 'Crorewin';
     }
-    // Pakkabet (всё пока ведёт в единственный тенант Apple)
-    if (/\bpakkabet\b/i.test(spaceNorm)) {
+    // Pakkabet (всё пока ведёт в единственный тенант Apple, включая Pakkabetsupport_bot)
+    if (/\bpakkabet/i.test(spaceNorm)) {
       return 'Apple';
     }
 
